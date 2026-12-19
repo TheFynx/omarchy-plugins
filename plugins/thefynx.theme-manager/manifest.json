@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "thefynx.theme-manager",
+  "name": "TheFynx Theme Manager",
+  "version": "0.10.7",
+  "author": "TheFynx",
+  "license": "MIT",
+  "description": "Theme, wallpaper and icon switching for Omarchy 4.6. Forked from mtolhuys/omarchy-theme-manager 0.10.7 with the 4.6 background-summon fix applied.",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "v0200/ImagePicker.qml"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.image-picker"
+  },
+  "repository": "https://github.com/thefynx/omarchy-plugins"
+}

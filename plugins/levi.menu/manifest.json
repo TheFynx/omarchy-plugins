@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "levi.menu",
+  "name": "Levi Omarchy menu",
+  "version": "1.0.0",
+  "author": "TheFynx",
+  "description": "Themed fork of the Omarchy command menu",
+  "kinds": [
+    "menu",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "menu": "Menu.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Levi Omarchy menu",
+    "description": "Launches the Omarchy menu",
+    "category": "Compositor",
+    "allowMultiple": false
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.menu"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/thefynx/omarchy-plugins"
+}

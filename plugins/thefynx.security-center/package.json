@@ -1,0 +1,11 @@
+{
+  "name": "thefynx-security-center",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TheFynx fork of omarchy-security-center",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "validate": "omarchy plugin validate ."
+  }
+}
