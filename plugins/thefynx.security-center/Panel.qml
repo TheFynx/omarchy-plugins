@@ -178,7 +178,7 @@ Panel {
     }
     function actionColor(action) {
         if (action === "block") return root.barUrgent
-        if (action === "review") return Commons.Color.accent
+        if (action === "concern") return Commons.Color.accent
         if (action === "warn") return Commons.Color.accent
         return Qt.darker(root.barForeground, 1.3)
     }
@@ -189,8 +189,11 @@ Panel {
         for (var i = 0; i < findings.length; i++) {
             var f = findings[i]
             var loc = f.file ? " (" + f.file + (f.line ? ":" + f.line : "") + ")" : ""
-            lines.push("[" + f.action + "] " + f.code + loc + ": " + f.message)
+            var who = f.origin && f.origin !== "scan" ? " [" + f.origin + "]" : ""
+            lines.push("[" + f.action + "]" + who + " " + f.code + loc + ": " + f.message)
+            if (f.reason) lines.push("    model: " + f.reason)
         }
+        lines.unshift("depth: " + (pkg.depth || "baseline") + (pkg.verdict ? " \u00b7 deep verdict: " + pkg.verdict : ""))
         root.detailKind = "aurbo"
         root.detailId = pkg.package
         root.detailText = lines.join("\n")
@@ -199,7 +202,24 @@ Panel {
     }
     function runAurboAudit() {
         if (!root.bar) return
-        root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote("aurbo audit --installed; echo '--- Done, press Enter to close'; read"))
+        // The audit writes where the card reads. Without --output the
+        // audit prints its report and the card does not change.
+        var data = root.toolData("aurbo")
+        var target = data && data.reportPath ? data.reportPath : ""
+        var command = "aurbo audit --installed --on-warning continue" + (target ? " --output " + Util.shellQuote(target) : "")
+        root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote(command + "; echo '--- Done, press Enter to close'; read"))
+    }
+    function runAurboDashboard() {
+        if (!root.bar) return
+        root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote("aurbo dashboard"))
+    }
+    function aurboDepthText() {
+        var data = root.toolData("aurbo")
+        if (!data || !data.depths) return ""
+        var parts = []
+        if (data.depths.careful) parts.push("careful " + data.depths.careful)
+        if (data.depths.deep) parts.push("deep " + data.depths.deep)
+        return parts.length > 0 ? " \u00b7 " + parts.join(" \u00b7 ") : ""
     }
     function runAurboRemediate() {
         if (!root.bar) return
@@ -536,7 +556,7 @@ Panel {
                                     width: parent.width
                                     textFormat: Text.PlainText
                                     visible: root.toolData("aurbo") && root.toolData("aurbo").reportAvailable
-                                    text: root.toolData("aurbo") ? ("block " + root.toolData("aurbo").counts.block + " \u00b7 review " + root.toolData("aurbo").counts.review + " \u00b7 warn " + root.toolData("aurbo").counts.warn + " \u00b7 incomplete " + root.toolData("aurbo").incompleteCount + " \u00b7 findings " + root.toolData("aurbo").findingCount) : ""
+                                    text: root.toolData("aurbo") ? ("block " + root.toolData("aurbo").counts.block + " \u00b7 concern " + root.toolData("aurbo").counts.concern + " \u00b7 warn " + root.toolData("aurbo").counts.warn + " \u00b7 incomplete " + root.toolData("aurbo").incompleteCount + " \u00b7 findings " + root.toolData("aurbo").findingCount + root.aurboDepthText()) : ""
                                     color: Qt.darker(root.barForeground,1.35)
                                     font.family: root.barFontFamily
                                     font.pixelSize: Style.font.caption
@@ -546,10 +566,11 @@ Panel {
                                 Text { visible: root.toolData("aurbo") && root.toolData("aurbo").reportStale; width: parent.width; textFormat: Text.PlainText; text: "Report is stale — run the audit again."; color: root.barUrgent; font.family: root.barFontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap }
                                 RowLayout {
                                     width: parent.width
+                                    Button { text: "Answer"; fontSize: Style.font.caption; onClicked: root.runAurboDashboard() }
                                     Button { text: "Run audit"; fontSize: Style.font.caption; onClicked: root.runAurboAudit() }
                                     Button { text: "Remediate"; fontSize: Style.font.caption; onClicked: root.runAurboRemediate() }
                                     Item { Layout.fillWidth: true }
-                                    Text { textFormat: Text.PlainText; text: "audit + cleanup"; color: Qt.darker(root.barForeground,1.5); font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
+                                    Text { textFormat: Text.PlainText; text: "answer + audit + cleanup"; color: Qt.darker(root.barForeground,1.5); font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
                                 }
                                 Flickable {
                                     visible: root.toolData("aurbo") && root.toolData("aurbo").packages.length > 0
@@ -581,11 +602,12 @@ Panel {
                                                         width: parent.width
                                                         Text { textFormat: Text.PlainText; text: String(modelData.action).toUpperCase(); color: root.actionColor(modelData.action); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; font.bold:true }
                                                         Text { Layout.fillWidth:true; textFormat: Text.PlainText; text: modelData.package; color: root.barForeground; font.family: root.barFontFamily; font.pixelSize: Style.font.caption; elide: Text.ElideRight }
+                                                        Text { visible: modelData.depth && modelData.depth !== "baseline"; textFormat: Text.PlainText; text: modelData.depth || ""; color: Commons.Color.accent; font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
                                                         Text { visible: !modelData.complete; textFormat: Text.PlainText; text: "incomplete"; color: root.barUrgent; font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
                                                         PanelActionButton { iconText: "\uF06E"; tooltipText: "Open details"; onClicked: root.openAurboDetail(modelData) }
                                                         PanelActionButton { iconText: "\uF0A8"; tooltipText: "Ignore package"; onClicked: root.addException("aurbo", modelData.package) }
                                                     }
-                                                    Text { visible: modelData.findings.length > 0; width: parent.width; textFormat: Text.PlainText; text: modelData.findings.length > 0 ? (modelData.findings[0].code + ": " + modelData.findings[0].message) : ""; color: Qt.darker(root.barForeground,1.35); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                                                    Text { visible: modelData.findings.length > 0; width: parent.width; textFormat: Text.PlainText; text: modelData.findings.length > 0 ? (modelData.findings[0].code + (modelData.findings[0].origin && modelData.findings[0].origin !== "scan" ? " [" + modelData.findings[0].origin + "]" : "") + ": " + modelData.findings[0].message) : ""; color: Qt.darker(root.barForeground,1.35); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
                                                 }
                                             }
                                         }

@@ -643,7 +643,16 @@ def parse_systemd():
         "status": status,
     }
 
-AURBO_STALE_SECONDS = 24 * 60 * 60
+# The pre-install gate of aurbocop ignores a report older than 48 hours.
+AURBO_STALE_SECONDS = 48 * 60 * 60
+
+# The daily audit writes its report here. A scan of the user writes below
+# the state directory.
+AURBO_SYSTEM_REPORT = Path("/var/lib/aurbocop/latest.json")
+
+# aurbocop called the level "review" before it was renamed to "concern".
+AURBO_LEVELS = {"block": "block", "concern": "concern", "review": "concern", "warn": "warn", "allow": "allow"}
+AURBO_DEPTHS = ("baseline", "careful", "deep")
 
 
 def read_json_bounded(path: Path, limit=4_000_000):
@@ -656,36 +665,69 @@ def read_json_bounded(path: Path, limit=4_000_000):
 
 
 def aurbo_installed():
-    if shutil.which("aurbo") or shutil.which("aurbocop"):
-        return True
-    for cand in [
-        HOME / ".local" / "bin" / "aurbo",
-        HOME / ".local" / "bin" / "aurbocop",
-        Path("/usr/bin/aurbo"),
-        Path("/usr/bin/aurbocop"),
-    ]:
-        if cand.exists() and os.access(cand, os.X_OK):
-            return True
-    return False
+    return bool(shutil.which("aurbo") or shutil.which("aurbocop"))
+
+
+def aurbo_report_paths():
+    state_root = os.environ.get("XDG_STATE_HOME") or str(HOME / ".local" / "state")
+    return [Path(state_root) / "aurbocop" / "latest.json", AURBO_SYSTEM_REPORT]
+
+
+def find_aurbo_report():
+    """Return the newest report that can be read, with its path and time."""
+    best = (None, None, 0)
+    for path in aurbo_report_paths():
+        report = read_json_bounded(path)
+        if not isinstance(report, dict):
+            continue
+        try:
+            mtime = int(path.stat().st_mtime)
+        except Exception:
+            mtime = 0
+        if best[0] is None or mtime > best[2]:
+            best = (report, path, mtime)
+    return best
+
+
+def aurbo_report_target(found):
+    """Return where "Run audit" writes: the report in use, or the first place that can be written."""
+    if found:
+        return str(found)
+    paths = aurbo_report_paths()
+    for path in reversed(paths):
+        if path.parent.is_dir() and os.access(path.parent, os.W_OK):
+            return str(path)
+    return str(paths[0])
+
+
+def aurbo_level(value, default="allow"):
+    return AURBO_LEVELS.get(sanitize(value, 16), default)
+
+
+def aurbo_origin(f):
+    """Say who set the level of a finding, the way the aurbocop report does."""
+    if isinstance(f.get("override"), dict):
+        return "operator"
+    if isinstance(f.get("exemption"), dict):
+        return "exemption"
+    model = f.get("model")
+    if isinstance(model, dict) and (
+        f.get("effective_action") != f.get("original_action") or f.get("code") == "deep_assessment"
+    ):
+        return "model"
+    return "scan"
 
 
 def parse_aurbo(exceptions):
     binary_installed = aurbo_installed()
-    state_root = os.environ.get("XDG_STATE_HOME") or str(HOME / ".local" / "state")
-    report_path = Path(state_root) / "aurbocop" / "latest.json"
-    report = read_json_bounded(report_path)
+    report, report_path, report_mtime = find_aurbo_report()
     report_available = isinstance(report, dict)
-    report_mtime = 0
-    if report_available:
-        try:
-            report_mtime = int(report_path.stat().st_mtime)
-        except Exception:
-            pass
     stale = bool(report_available and report_mtime and int(time.time()) - report_mtime > AURBO_STALE_SECONDS)
     installed = binary_installed or report_available
 
     exc = exceptions.get("aurbo", set())
-    counts = {"allow": 0, "warn": 0, "review": 0, "block": 0}
+    counts = {"allow": 0, "warn": 0, "concern": 0, "block": 0}
+    depths = {"baseline": 0, "careful": 0, "deep": 0}
     incomplete = 0
     packages = []
     outcome = ""
@@ -695,23 +737,25 @@ def parse_aurbo(exceptions):
 
     if report_available:
         outcome = sanitize(report.get("outcome", ""), 64)
-        action = sanitize(report.get("action", ""), 16)
+        action = aurbo_level(report.get("action", ""), "")
         complete = bool(report.get("complete", False))
         scanned_at = sanitize(report.get("scanned_at", ""), 40)
         raw_packages = report.get("packages", [])
         if not isinstance(raw_packages, list):
             raw_packages = []
-        severity = {"block": 3, "review": 2, "warn": 1, "allow": 0}
+        severity = {"block": 3, "concern": 2, "warn": 1, "allow": 0}
         for pkg in raw_packages:
             if not isinstance(pkg, dict):
                 continue
             target = sanitize(pkg.get("target", ""), 96)
             if target in exc:
                 continue
-            pkg_action = sanitize(pkg.get("action", "allow"), 16)
-            if pkg_action not in counts:
-                pkg_action = "allow"
+            pkg_action = aurbo_level(pkg.get("action", "allow"))
             counts[pkg_action] += 1
+            depth = sanitize(pkg.get("depth", ""), 16)
+            if depth not in AURBO_DEPTHS:
+                depth = "baseline"
+            depths[depth] += 1
             pkg_complete = bool(pkg.get("complete", True))
             if not pkg_complete:
                 incomplete += 1
@@ -723,24 +767,34 @@ def parse_aurbo(exceptions):
                 if not isinstance(f, dict):
                     continue
                 code = sanitize(f.get("code", ""), 64)
-                fa = sanitize(f.get("effective_action", ""), 16)
-                if fa not in ("block", "review", "warn"):
+                fa = aurbo_level(f.get("effective_action", ""))
+                origin = aurbo_origin(f)
+                # An exempted finding keeps its level in the report. The
+                # operator settled it, so the card does not list it.
+                if fa == "allow" or origin == "exemption":
                     continue
-                if code in exc or target in exc:
+                if code in exc:
                     continue
                 line = f.get("line")
+                model = f.get("model") if isinstance(f.get("model"), dict) else {}
                 findings.append({
                     "code": code,
                     "action": fa,
+                    "origin": origin,
                     "message": sanitize(f.get("message", ""), 160),
                     "file": sanitize(f.get("file", ""), 64),
                     "line": int(line) if isinstance(line, (int, float)) else 0,
+                    "reason": sanitize(model.get("rationale", ""), 200),
                 })
-            if findings or pkg_action in ("block", "review", "warn") or not pkg_complete:
+            findings.sort(key=lambda item: -severity.get(item["action"], 0))
+            if findings or pkg_action in ("block", "concern", "warn") or not pkg_complete:
+                research = pkg.get("research") if isinstance(pkg.get("research"), dict) else {}
                 packages.append({
                     "package": target,
                     "action": pkg_action,
                     "complete": pkg_complete,
+                    "depth": depth,
+                    "verdict": sanitize(research.get("verdict", ""), 24),
                     "findings": findings,
                 })
         packages.sort(key=lambda p: (-severity.get(p["action"], 0), p["package"]))
@@ -754,8 +808,8 @@ def parse_aurbo(exceptions):
         score, label, color, status = 5, f"{counts['block']} blocked", "urgent", "blocked"
     elif incomplete > 0 or not complete:
         score, label, color, status = 14, "Incomplete coverage", "warning", "incomplete"
-    elif counts["review"] > 0:
-        score, label, color, status = 16, f"{counts['review']} review", "warning", "review"
+    elif counts["concern"] > 0:
+        score, label, color, status = 16, f"{counts['concern']} concern", "warning", "concern"
     elif counts["warn"] > 0:
         score, label, color, status = 21, f"{counts['warn']} warn", "warning", "warn"
     else:
@@ -769,6 +823,7 @@ def parse_aurbo(exceptions):
         "installed": installed,
         "binaryInstalled": binary_installed,
         "reportAvailable": report_available,
+        "reportPath": aurbo_report_target(report_path),
         "reportStale": stale,
         "reportMtimeEpoch": report_mtime,
         "action": action,
@@ -776,6 +831,7 @@ def parse_aurbo(exceptions):
         "outcome": outcome,
         "scannedAt": scanned_at,
         "counts": counts,
+        "depths": depths,
         "incompleteCount": incomplete,
         "findingCount": total_findings,
         "packages": packages[:MAX_ITEMS],

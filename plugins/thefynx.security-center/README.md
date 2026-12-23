@@ -5,7 +5,7 @@ Unified security posture dashboard for [Omarchy](https://omarchy.org) Quattro �
 This is TheFynx fork of [tug-benson/omarchy-security-center](https://github.com/tug-benson/omarchy-security-center) 0.1.0. See [FORK.md](FORK.md) for the changes.
 
 - **Global indice 0–100** `SecGauge` (`indice` / `65%`): UFW 25 + ClamAV 25 + Lynis 25 + RKHunter 25 + AUR packages (aurbocop) 25, averaged over the tools that are installed (systemd shown as second indice, not counted in global)
-- **AUR package card** — reads `~/.local/state/aurbocop/latest.json`, shows the aurbocop action, finding counts, stale marker, top flagged packages, and `Run audit` / `Remediate` shortcuts
+- **AUR package card** — reads the newest of `/var/lib/aurbocop/latest.json` (the daily audit) and `~/.local/state/aurbocop/latest.json`. It shows the aurbocop level, the counts, the depth of each result (`careful`, `deep`), who set a level (`model`, `operator`), the reason of the model, and a stale marker after 48 hours. `Answer` opens `aurbo dashboard`. `Run audit` writes the report that the card reads.
 - **Missing tools** — cards for tools that are not installed are hidden by default and summarized in one compact `Not installed:` line; every card also has a settings toggle
 - **Two-column layout** — `Lynis` large left (`Hardening 70/100`, `warnings`/`suggestions` scrollable, `Open` details + `Google`/`CIS Docs` + `Ignore`), `Systemd` below it (avg exposure, `exposure/predicate` list, `SmallGauge`, sized to its own content), `ClamAV` / `Firewall` / `RKHunter` stacked right (48px gauges, `View rules` scrollable, `Run check` less verbose). Both columns are `ColumnLayout`s. A card never borrows another card's height, so a long list stays inside its box.
 - **CVE ticker** — `cvefeed.io/rssfeed/latest.xml` marquee (hover to pause, Linux filter `󰚊`), details collapsed by default
@@ -48,7 +48,7 @@ Delete `~/.config/omarchy/security-center/exceptions.json` as well if you want t
 
 | Tool | Package | Notes |
 |------|---------|-------|
-| aurbocop | `aurbocop` (`aurbo`) | Reads `~/.local/state/aurbocop/latest.json`; `aurbo audit --installed` populates it |
+| aurbocop | `aurbocop` (`aurbo`) | Reads `/var/lib/aurbocop/latest.json` or `~/.local/state/aurbocop/latest.json`; the daily audit or `Run audit` writes it |
 | UFW | `ufw` | Stocks on Omarchy; panel reads `/etc/ufw/*` without privilege |
 | ClamAV | `clamav` `clamav-daemon` | `clamav-freshclam` for DB updates; `OnAccessIncludePath /home` in `/etc/clamav/clamd.conf` |
 | Lynis | `lynis` | `lynis audit system --quick` to populate `/var/log/lynis.*` (640, see Privilege) |

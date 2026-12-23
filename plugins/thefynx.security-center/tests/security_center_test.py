@@ -42,6 +42,18 @@ class ParseAurboTest(unittest.TestCase):
             ],
         }
         self.report_path.write_text(json.dumps(self.report))
+        # The tests never read the report of the machine.
+        self.system_report = self.home / "var" / "latest.json"
+        patcher = mock.patch.object(security_center, "AURBO_SYSTEM_REPORT", self.system_report)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def parse(self, exceptions=None):
+        with mock.patch.object(security_center, "HOME", self.home), \
+             mock.patch.object(security_center, "aurbo_installed", return_value=True), \
+             mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("XDG_STATE_HOME", None)
+            return security_center.parse_aurbo({"aurbo": exceptions or set()})
 
     def tearDown(self):
         self.temp.cleanup()
@@ -54,7 +66,7 @@ class ParseAurboTest(unittest.TestCase):
             result = security_center.parse_aurbo({"aurbo": set()})
         self.assertTrue(result["installed"])
         self.assertTrue(result["reportAvailable"])
-        self.assertEqual(result["counts"], {"allow": 1, "warn": 0, "review": 0, "block": 1})
+        self.assertEqual(result["counts"], {"allow": 1, "warn": 0, "concern": 0, "block": 1})
         self.assertEqual(result["incompleteCount"], 1)
         self.assertEqual(result["score"], 5)
         self.assertEqual(result["status"], "blocked")
@@ -81,6 +93,77 @@ class ParseAurboTest(unittest.TestCase):
         self.assertFalse(result["reportAvailable"])
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["status"], "not installed")
+
+    def test_counts_a_concern_under_both_names(self):
+        self.report["packages"] = [
+            {"target": "new-name", "action": "concern", "complete": True,
+             "findings": [{"code": "source_unverified", "original_action": "concern", "effective_action": "concern", "message": "m"}]},
+            {"target": "old-name", "action": "review", "complete": True,
+             "findings": [{"code": "source_unverified", "original_action": "review", "effective_action": "review", "message": "m"}]},
+        ]
+        self.report["complete"] = True
+        self.report_path.write_text(json.dumps(self.report))
+        result = self.parse()
+        self.assertEqual(result["counts"]["concern"], 2)
+        self.assertEqual(result["counts"]["allow"], 0)
+        self.assertEqual(result["status"], "concern")
+        self.assertEqual([p["findings"][0]["action"] for p in result["packages"]], ["concern", "concern"])
+
+    def test_reads_the_report_of_the_daily_audit(self):
+        self.report_path.unlink()
+        self.system_report.parent.mkdir(parents=True)
+        self.system_report.write_text(json.dumps(self.report))
+        result = self.parse()
+        self.assertTrue(result["reportAvailable"])
+        self.assertEqual(result["reportPath"], str(self.system_report))
+
+    def test_uses_the_newest_report(self):
+        self.system_report.parent.mkdir(parents=True)
+        newer = dict(self.report, packages=[])
+        self.system_report.write_text(json.dumps(newer))
+        os.utime(self.report_path, (1000, 1000))
+        result = self.parse()
+        self.assertEqual(result["reportPath"], str(self.system_report))
+        self.assertEqual(result["packages"], [])
+
+    def test_names_the_depth_and_the_origin(self):
+        self.report["packages"] = [{
+            "target": "deep-pkg", "action": "concern", "complete": True, "depth": "deep",
+            "research": {"verdict": "does_not_fit", "text": "t"},
+            "findings": [
+                {"code": "inline_code", "original_action": "warn", "effective_action": "concern", "message": "m",
+                 "model": {"outcome": "concerning", "rationale": "it downloads a second stage"}},
+                {"code": "source_unverified", "original_action": "concern", "effective_action": "concern", "message": "m"},
+            ],
+        }]
+        self.report_path.write_text(json.dumps(self.report))
+        result = self.parse()
+        pkg = result["packages"][0]
+        self.assertEqual(pkg["depth"], "deep")
+        self.assertEqual(pkg["verdict"], "does_not_fit")
+        self.assertEqual(result["depths"], {"baseline": 0, "careful": 0, "deep": 1})
+        by_code = {f["code"]: f for f in pkg["findings"]}
+        self.assertEqual(by_code["inline_code"]["origin"], "model")
+        self.assertEqual(by_code["inline_code"]["reason"], "it downloads a second stage")
+        self.assertEqual(by_code["source_unverified"]["origin"], "scan")
+
+    def test_leaves_out_an_exempted_finding(self):
+        self.report["packages"] = [{
+            "target": "exempt-pkg", "action": "allow", "complete": True,
+            "findings": [{"code": "source_unverified", "original_action": "concern", "effective_action": "concern",
+                          "message": "m", "exemption": {"reason": "I know this source"}}],
+        }]
+        self.report["complete"] = True
+        self.report_path.write_text(json.dumps(self.report))
+        result = self.parse()
+        self.assertEqual(result["packages"], [])
+        self.assertEqual(result["status"], "clean")
+
+    def test_names_where_an_audit_writes_without_a_report(self):
+        self.report_path.unlink()
+        result = self.parse()
+        self.assertFalse(result["reportAvailable"])
+        self.assertEqual(result["reportPath"], str(self.report_path))
 
 
 if __name__ == "__main__":
