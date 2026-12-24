@@ -194,6 +194,14 @@ Panel {
             if (f.reason) lines.push("    model: " + f.reason)
         }
         lines.unshift("depth: " + (pkg.depth || "baseline") + (pkg.verdict ? " \u00b7 deep verdict: " + pkg.verdict : ""))
+        var areas = []
+        var statuses = pkg.statuses || []
+        for (var j = 0; j < statuses.length; j++) {
+            var mark = statuses[j].level === "allow" ? "\u2713" : (statuses[j].level === "warn" ? "!" : "\u2717")
+            areas.push(mark + " " + statuses[j].area)
+        }
+        if (areas.length > 0) lines.unshift(areas.join("  "))
+        lines.unshift("grade " + (pkg.grade || "?") + (pkg.sentence ? ": " + pkg.sentence : "") + (pkg.zombie ? " \u00b7 zombie: nobody updates it" : ""))
         root.detailKind = "aurbo"
         root.detailId = pkg.package
         root.detailText = lines.join("\n")
@@ -212,6 +220,21 @@ Panel {
     function runAurboDashboard() {
         if (!root.bar) return
         root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote("aurbo dashboard"))
+    }
+    function aurboGradeText() {
+        var data = root.toolData("aurbo")
+        if (!data || !data.grades) return ""
+        var parts = []
+        var order = ["F", "D", "?", "C", "B", "A"]
+        for (var i = 0; i < order.length; i++) {
+            if (data.grades[order[i]]) parts.push(order[i] + " " + data.grades[order[i]])
+        }
+        return parts.join(" \u00b7 ")
+    }
+    function gradeColor(grade) {
+        if (grade === "F" || grade === "D") return root.barUrgent
+        if (grade === "C" || grade === "?") return root.actionColor("concern")
+        return root.actionColor("allow")
     }
     function aurboDepthText() {
         var data = root.toolData("aurbo")
@@ -556,7 +579,7 @@ Panel {
                                     width: parent.width
                                     textFormat: Text.PlainText
                                     visible: root.toolData("aurbo") && root.toolData("aurbo").reportAvailable
-                                    text: root.toolData("aurbo") ? ("block " + root.toolData("aurbo").counts.block + " \u00b7 concern " + root.toolData("aurbo").counts.concern + " \u00b7 warn " + root.toolData("aurbo").counts.warn + " \u00b7 incomplete " + root.toolData("aurbo").incompleteCount + " \u00b7 findings " + root.toolData("aurbo").findingCount + root.aurboDepthText()) : ""
+                                    text: root.toolData("aurbo") ? ("grades " + root.aurboGradeText() + " \u00b7 incomplete " + root.toolData("aurbo").incompleteCount + root.aurboDepthText()) : ""
                                     color: Qt.darker(root.barForeground,1.35)
                                     font.family: root.barFontFamily
                                     font.pixelSize: Style.font.caption
@@ -600,14 +623,14 @@ Panel {
                                                     spacing: Style.space(2)
                                                     RowLayout {
                                                         width: parent.width
-                                                        Text { textFormat: Text.PlainText; text: String(modelData.action).toUpperCase(); color: root.actionColor(modelData.action); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; font.bold:true }
+                                                        Text { textFormat: Text.PlainText; text: modelData.grade || "?"; color: root.gradeColor(modelData.grade); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; font.bold:true }
                                                         Text { Layout.fillWidth:true; textFormat: Text.PlainText; text: modelData.package; color: root.barForeground; font.family: root.barFontFamily; font.pixelSize: Style.font.caption; elide: Text.ElideRight }
                                                         Text { visible: modelData.depth && modelData.depth !== "baseline"; textFormat: Text.PlainText; text: modelData.depth || ""; color: Commons.Color.accent; font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
                                                         Text { visible: !modelData.complete; textFormat: Text.PlainText; text: "incomplete"; color: root.barUrgent; font.family: root.barFontFamily; font.pixelSize: Style.font.caption }
                                                         PanelActionButton { iconText: "\uF06E"; tooltipText: "Open details"; onClicked: root.openAurboDetail(modelData) }
                                                         PanelActionButton { iconText: "\uF0A8"; tooltipText: "Ignore package"; onClicked: root.addException("aurbo", modelData.package) }
                                                     }
-                                                    Text { visible: modelData.findings.length > 0; width: parent.width; textFormat: Text.PlainText; text: modelData.findings.length > 0 ? (modelData.findings[0].code + (modelData.findings[0].origin && modelData.findings[0].origin !== "scan" ? " [" + modelData.findings[0].origin + "]" : "") + ": " + modelData.findings[0].message) : ""; color: Qt.darker(root.barForeground,1.35); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                                                    Text { visible: modelData.findings.length > 0 || !!modelData.sentence; width: parent.width; textFormat: Text.PlainText; text: modelData.sentence ? (modelData.sentence + (modelData.zombie ? " \u00b7 zombie" : "")) : (modelData.findings.length > 0 ? (modelData.findings[0].code + (modelData.findings[0].origin && modelData.findings[0].origin !== "scan" ? " [" + modelData.findings[0].origin + "]" : "") + ": " + modelData.findings[0].message) : ""); color: Qt.darker(root.barForeground,1.35); font.family: root.barFontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
                                                 }
                                             }
                                         }

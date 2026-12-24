@@ -94,6 +94,36 @@ class ParseAurboTest(unittest.TestCase):
         self.assertEqual(result["score"], 0)
         self.assertEqual(result["status"], "not installed")
 
+    def test_lists_grade_c_and_worse_with_the_worst_first(self):
+        """The card shows what needs an answer, and reads the grade of the report."""
+        def package(name, action, grade, sentence=""):
+            return {"target": name, "action": action, "complete": True, "findings": [],
+                    "card": {"grade": grade, "sentence": sentence, "statuses": [{"area": "proof", "level": action}]}}
+        self.report["packages"] = [
+            package("clean", "allow", "A"),
+            package("noted", "warn", "B"),
+            package("confirm", "concern", "C", "nobody can prove who published the files"),
+            package("serious", "concern", "D", "it feeds downloaded data straight into a shell"),
+            package("blocked", "block", "F"),
+        ]
+        self.report_path.write_text(json.dumps(self.report))
+        result = self.parse()
+        self.assertEqual([p["package"] for p in result["packages"]], ["blocked", "serious", "confirm"])
+        self.assertEqual(result["grades"], {"F": 1, "D": 1, "?": 0, "C": 1, "B": 1, "A": 1})
+        self.assertEqual(result["packages"][2]["sentence"], "nobody can prove who published the files")
+        self.assertEqual(result["packages"][2]["statuses"], [{"area": "proof", "level": "concern"}])
+
+    def test_a_report_without_cards_gets_a_grade_from_the_level(self):
+        """A report of an older aurbocop has no card."""
+        self.report["packages"] = [
+            {"target": "old-concern", "action": "review", "complete": True, "findings": []},
+            {"target": "old-warn", "action": "warn", "complete": True, "findings": []},
+            {"target": "old-gap", "action": "allow", "complete": False, "findings": []},
+        ]
+        self.report_path.write_text(json.dumps(self.report))
+        result = self.parse()
+        self.assertEqual([(p["package"], p["grade"]) for p in result["packages"]], [("old-gap", "?"), ("old-concern", "C")])
+
     def test_counts_a_concern_under_both_names(self):
         self.report["packages"] = [
             {"target": "new-name", "action": "concern", "complete": True,

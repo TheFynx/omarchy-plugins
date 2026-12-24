@@ -704,6 +704,35 @@ def aurbo_level(value, default="allow"):
     return AURBO_LEVELS.get(sanitize(value, 16), default)
 
 
+# The grades of aurbocop, the worst first. "?" is a scan that did not finish.
+AURBO_GRADES = ["F", "D", "?", "C", "B", "A"]
+# The grades that need an answer of the operator.
+AURBO_PAUSING = {"F", "D", "?", "C"}
+
+
+def aurbo_card(pkg, action, complete):
+    """Return the grade, the plain sentence, and the zombie mark of a package.
+
+    A report of aurbocop with report cards holds them. An older report has
+    only the level, so the grade comes from it.
+    """
+    card = pkg.get("card") if isinstance(pkg.get("card"), dict) else {}
+    grade = sanitize(card.get("grade", ""), 1)
+    if grade not in AURBO_GRADES:
+        if action == "block":
+            grade = "F"
+        elif not complete:
+            grade = "?"
+        else:
+            grade = {"concern": "C", "warn": "B"}.get(action, "A")
+    statuses = []
+    raw = card.get("statuses") if isinstance(card.get("statuses"), list) else []
+    for item in raw[:8]:
+        if isinstance(item, dict):
+            statuses.append({"area": sanitize(item.get("area", ""), 16), "level": aurbo_level(item.get("level", ""))})
+    return grade, sanitize(card.get("sentence", ""), 120), bool(card.get("zombie", False)), statuses
+
+
 def aurbo_origin(f):
     """Say who set the level of a finding, the way the aurbocop report does."""
     if isinstance(f.get("override"), dict):
@@ -728,6 +757,7 @@ def parse_aurbo(exceptions):
     exc = exceptions.get("aurbo", set())
     counts = {"allow": 0, "warn": 0, "concern": 0, "block": 0}
     depths = {"baseline": 0, "careful": 0, "deep": 0}
+    grades = {grade: 0 for grade in AURBO_GRADES}
     incomplete = 0
     packages = []
     outcome = ""
@@ -787,17 +817,26 @@ def parse_aurbo(exceptions):
                     "reason": sanitize(model.get("rationale", ""), 200),
                 })
             findings.sort(key=lambda item: -severity.get(item["action"], 0))
-            if findings or pkg_action in ("block", "concern", "warn") or not pkg_complete:
+            grade, sentence, zombie, statuses = aurbo_card(pkg, pkg_action, pkg_complete)
+            grades[grade] += 1
+            # The card lists what needs an answer: grade C and worse. An
+            # exempted or accepted finding is not open, so it does not
+            # lower the grade.
+            if grade in AURBO_PAUSING:
                 research = pkg.get("research") if isinstance(pkg.get("research"), dict) else {}
                 packages.append({
                     "package": target,
                     "action": pkg_action,
+                    "grade": grade,
+                    "sentence": sentence,
+                    "zombie": zombie,
+                    "statuses": statuses,
                     "complete": pkg_complete,
                     "depth": depth,
                     "verdict": sanitize(research.get("verdict", ""), 24),
                     "findings": findings,
                 })
-        packages.sort(key=lambda p: (-severity.get(p["action"], 0), p["package"]))
+        packages.sort(key=lambda p: (AURBO_GRADES.index(p["grade"]), p["package"]))
 
     total_findings = sum(len(p["findings"]) for p in packages)
     if not installed:
@@ -832,6 +871,7 @@ def parse_aurbo(exceptions):
         "scannedAt": scanned_at,
         "counts": counts,
         "depths": depths,
+        "grades": grades,
         "incompleteCount": incomplete,
         "findingCount": total_findings,
         "packages": packages[:MAX_ITEMS],
